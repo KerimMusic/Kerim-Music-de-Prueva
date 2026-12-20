@@ -15643,3 +15643,359 @@ document.addEventListener('DOMContentLoaded', () => {
     }, 200);
 
 })();
+/* ============================================================
+   SISTEMA DE MONEDAS 🪙 - OMEGABEATS
+   Módulo independiente que NO modifica el reproductor principal.
+   Se integra observando el evento 'ended' del audio-player.
+   ============================================================ */
+(function () {
+    'use strict';
+
+    /* ------------------------------------------------------------
+       CONFIGURACIÓN
+       ------------------------------------------------------------ */
+    const MONEDAS_POR_CANCION = 1;          // 1 moneda por canción completada
+    const MIN_SEGUNDOS_ESCUCHADOS = 30;     // Mínimo de segundos escuchados para considerar válida la reproducción
+    const MIN_PORCENTAJE_COMPLETADO = 0.90; // 90% de la canción debe haberse escuchado
+    const COOLDOWN_MS = 5000;               // Anti-spam: 5s entre recompensas
+    const MAX_MONEDAS_POR_DIA = 200;        // Límite diario anti-abuso (configurable)
+    const COLECCION_USUARIOS = 'historial_usuarios';
+    const COLECCION_RECOMPENSAS = 'monedas_recompensas';
+
+    /* ------------------------------------------------------------
+       ESTADO INTERNO (anti-abuso / anti-duplicados)
+       ------------------------------------------------------------ */
+    let audioPlayer = null;
+    let ultimaRecompensaTs = 0;
+    let reproduccionActual = {
+        titulo: '',
+        iniciadaEn: 0,
+        segundosEscuchados: 0,
+        recompensada: false
+    };
+    let procesando = false;
+    let inicializado = false;
+
+    /* ------------------------------------------------------------
+       UTILIDADES
+       ------------------------------------------------------------ */
+    function log() {
+        try { console.log.apply(console, ['[MONEDAS]'].concat([].slice.call(arguments))); } catch (_) {}
+    }
+    function warn() {
+        try { console.warn.apply(console, ['[MONEDAS]'].concat([].slice.call(arguments))); } catch (_) {}
+    }
+
+    function getTodayKey() {
+        const d = new Date();
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        return y + '-' + m + '-' + day;
+    }
+
+    function getDb() {
+        try {
+            if (typeof firebase !== 'undefined' && firebase.firestore) return firebase.firestore();
+        } catch (_) {}
+        return null;
+    }
+
+    function getAuth() {
+        try {
+            if (typeof firebase !== 'undefined' && firebase.auth) return firebase.auth();
+        } catch (_) {}
+        return null;
+    }
+
+    /* ------------------------------------------------------------
+       OBTENER TÍTULO DE LA CANCIÓN ACTUAL
+       Se lee del DOM del reproductor (no se modifica nada).
+       ------------------------------------------------------------ */
+    function getTituloActual() {
+        try {
+            const el = document.getElementById('player-title');
+            const t = el ? (el.textContent || '').trim() : '';
+            if (t) return t;
+            // Fallback: item activo en la playlist
+            const active = document.querySelector('.playlist-item.active .item-title');
+            if (active) return (active.textContent || '').trim();
+        } catch (_) {}
+        return '';
+    }
+
+    /* ------------------------------------------------------------
+       LÍMITE DIARIO (se guarda en Firestore por usuario)
+       ------------------------------------------------------------ */
+    async function getMonedasHoy(uid) {
+        const db = getDb();
+        if (!db || !uid) return 0;
+        try {
+            const hoy = getTodayKey();
+            const docId = uid + '_' + hoy;
+            const snap = await db.collection(COLECCION_RECOMPENSAS).doc(docId).get();
+            if (snap.exists) {
+                const data = snap.data() || {};
+                return Number(data.monedas || 0);
+            }
+        } catch (e) {
+            warn('Error leyendo monedas del día:', e);
+        }
+        return 0;
+    }
+
+    async function registrarMonedaDelDia(uid, cantidad) {
+        const db = getDb();
+        if (!db || !uid) return;
+        try {
+            const hoy = getTodayKey();
+            const docId = uid + '_' + hoy;
+            const ref = db.collection(COLECCION_RECOMPENSAS).doc(docId);
+            await ref.set({
+                uid: uid,
+                fecha: hoy,
+                monedas: firebase.firestore.FieldValue.increment(cantidad),
+                actualizado: firebase.firestore.FieldValue.serverTimestamp()
+            }, { merge: true });
+        } catch (e) {
+            warn('Error registrando moneda del día:', e);
+        }
+    }
+
+    /* ------------------------------------------------------------
+       AÑADIR MONEDAS AL PERFIL DEL USUARIO
+       Guardado permanente en historial_usuarios.{uid}.monedas
+       ------------------------------------------------------------ */
+    async function sumarMonedasAlPerfil(uid, cantidad) {
+        const db = getDb();
+        if (!db || !uid) return false;
+        try {
+            const ref = db.collection(COLECCION_USUARIOS).doc(uid);
+            const snap = await ref.get();
+            if (snap.exists) {
+                await ref.set({
+                    monedas: firebase.firestore.FieldValue.increment(cantidad),
+                    monedas_actualizado: firebase.firestore.FieldValue.serverTimestamp()
+                }, { merge: true });
+            } else {
+                await ref.set({
+                    monedas: cantidad,
+                    monedas_actualizado: firebase.firestore.FieldValue.serverTimestamp()
+                }, { merge: true });
+            }
+            return true;
+        } catch (e) {
+            warn('Error sumando monedas al perfil:', e);
+            return false;
+        }
+    }
+
+    /* ------------------------------------------------------------
+       ACTUALIZAR UI DEL SALDO (en el menú lateral)
+       ------------------------------------------------------------ */
+    function actualizarSaldoUI(saldo) {
+        try {
+            const el = document.getElementById('submenu-monedas-value');
+            if (el) el.textContent = String(saldo);
+        } catch (_) {}
+    }
+
+    async function cargarSaldoUI() {
+        const auth = getAuth();
+        const user = auth && auth.currentUser;
+        if (!user) { actualizarSaldoUI(0); return; }
+        const db = getDb();
+        if (!db) return;
+        try {
+            const snap = await db.collection(COLECCION_USUARIOS).doc(user.uid).get();
+            const monedas = snap.exists ? Number((snap.data() || {}).monedas || 0) : 0;
+            actualizarSaldoUI(monedas);
+        } catch (e) {
+            warn('Error cargando saldo UI:', e);
+        }
+    }
+
+    /* ------------------------------------------------------------
+       RECOMPENSAR AL USUARIO
+       Anti-duplicados:
+       - Solo se otorga si la reproducción fue válida (tiempo + porcentaje).
+       - Cooldown entre recompensas.
+       - Límite diario.
+       - Flag reproduccionActual.recompensada evita duplicar en la misma canción.
+       ------------------------------------------------------------ */
+    async function recompensarSiCorresponde() {
+        if (procesando) return;
+        procesando = true;
+        try {
+            const auth = getAuth();
+            const user = auth && auth.currentUser;
+            if (!user) { log('Sin sesión, no se otorga moneda.'); return; }
+
+            const titulo = reproduccionActual.titulo;
+            if (!titulo) { log('Sin título, no se otorga moneda.'); return; }
+            if (reproduccionActual.recompensada) { log('Ya recompensada esta reproducción.'); return; }
+
+            // Anti-spam: cooldown
+            const ahora = Date.now();
+            if (ahora - ultimaRecompensaTs < COOLDOWN_MS) {
+                log('Cooldown activo, no se otorga moneda.');
+                return;
+            }
+
+            // Límite diario
+            const monedasHoy = await getMonedasHoy(user.uid);
+            if (monedasHoy >= MAX_MONEDAS_POR_DIA) {
+                log('Límite diario alcanzado (' + MAX_MONEDAS_POR_DIA + ').');
+                return;
+            }
+
+            // Marcar antes de escribir para evitar duplicados por concurrencia
+            reproduccionActual.recompensada = true;
+            ultimaRecompensaTs = ahora;
+
+            const ok = await sumarMonedasAlPerfil(user.uid, MONEDAS_POR_CANCION);
+            if (ok) {
+                await registrarMonedaDelDia(user.uid, MONEDAS_POR_CANCION);
+                log('+ ' + MONEDAS_POR_CANCION + ' moneda por: ' + titulo);
+                await cargarSaldoUI();
+            } else {
+                // Si falló el guardado, permitir reintento
+                reproduccionActual.recompensada = false;
+                ultimaRecompensaTs = 0;
+            }
+        } catch (e) {
+            warn('Error en recompensarSiCorresponde:', e);
+            reproduccionActual.recompensada = false;
+        } finally {
+            procesando = false;
+        }
+    }
+
+    /* ------------------------------------------------------------
+       LISTENERS DEL AUDIO PLAYER (solo lectura)
+       No modificamos el reproductor; solo escuchamos eventos.
+       ------------------------------------------------------------ */
+    function onPlay() {
+        const titulo = getTituloActual();
+        // Si cambió el título, reiniciar el estado de la reproducción
+        if (titulo !== reproduccionActual.titulo) {
+            reproduccionActual = {
+                titulo: titulo,
+                iniciadaEn: Date.now(),
+                segundosEscuchados: 0,
+                recompensada: false
+            };
+            log('Nueva reproducción detectada:', titulo);
+        } else {
+            reproduccionActual.iniciadaEn = reproduccionActual.iniciadaEn || Date.now();
+        }
+    }
+
+    function onTimeUpdate() {
+        if (!audioPlayer) return;
+        reproduccionActual.segundosEscuchados = audioPlayer.currentTime || 0;
+    }
+
+    function onEnded() {
+        if (!audioPlayer) return;
+        const duration = audioPlayer.duration;
+        const played = audioPlayer.currentTime || reproduccionActual.segundosEscuchados;
+
+        // Validaciones anti-abuso
+        const cumpleTiempo = played >= MIN_SEGUNDOS_ESCUCHADOS;
+        const cumplePorcentaje = !!(duration && isFinite(duration) && played >= duration * MIN_PORCENTAJE_COMPLETADO);
+
+        if (!cumpleTiempo || !cumplePorcentaje) {
+            log('Reproducción no válida para recompensa (tiempo=' + played.toFixed(1) + 's, duración=' + (duration || 0).toFixed(1) + 's)');
+            return;
+        }
+        recompensarSiCorresponde();
+    }
+
+    function onLoadedMetadata() {
+        // Nueva pista cargada: resetear estado (excepto si es la misma)
+        const titulo = getTituloActual();
+        if (titulo && titulo !== reproduccionActual.titulo) {
+            reproduccionActual = {
+                titulo: titulo,
+                iniciadaEn: Date.now(),
+                segundosEscuchados: 0,
+                recompensada: false
+            };
+        }
+    }
+
+    /* ------------------------------------------------------------
+       INICIALIZACIÓN
+       ------------------------------------------------------------ */
+    function init() {
+        if (inicializado) return;
+        audioPlayer = document.getElementById('audio-player');
+        if (!audioPlayer) {
+            setTimeout(init, 300);
+            return;
+        }
+        inicializado = true;
+
+        audioPlayer.addEventListener('play', onPlay);
+        audioPlayer.addEventListener('timeupdate', onTimeUpdate);
+        audioPlayer.addEventListener('ended', onEnded);
+        audioPlayer.addEventListener('loadedmetadata', onLoadedMetadata);
+
+        log('Sistema de monedas inicializado. Escuchando eventos del reproductor.');
+
+        // Cargar saldo cuando el usuario inicie sesión o cambie
+        const auth = getAuth();
+        if (auth && auth.onAuthStateChanged) {
+            auth.onAuthStateChanged(function (user) {
+                if (user) {
+                    setTimeout(cargarSaldoUI, 800);
+                } else {
+                    actualizarSaldoUI(0);
+                }
+            });
+        }
+    }
+
+    /* ------------------------------------------------------------
+       API PÚBLICA (para futuras integraciones / canje)
+       ------------------------------------------------------------ */
+    window.__monedasApi = {
+        getSaldo: async function () {
+            const auth = getAuth();
+            const user = auth && auth.currentUser;
+            if (!user) return 0;
+            const db = getDb();
+            if (!db) return 0;
+            try {
+                const snap = await db.collection(COLECCION_USUARIOS).doc(user.uid).get();
+                return snap.exists ? Number((snap.data() || {}).monedas || 0) : 0;
+            } catch (_) { return 0; }
+        },
+        getMonedasHoy: async function () {
+            const auth = getAuth();
+            const user = auth && auth.currentUser;
+            if (!user) return 0;
+            return getMonedasHoy(user.uid);
+        },
+        // El canje permanece desactivado hasta futuras actualizaciones
+        canjear: function () {
+            return Promise.resolve({
+                ok: false,
+                motivo: 'El sistema de canje estará disponible en futuras actualizaciones.'
+            });
+        },
+        config: {
+            MONEDAS_POR_CANCION: MONEDAS_POR_CANCION,
+            MIN_SEGUNDOS_ESCUCHADOS: MIN_SEGUNDOS_ESCUCHADOS,
+            MIN_PORCENTAJE_COMPLETADO: MIN_PORCENTAJE_COMPLETADO,
+            MAX_MONEDAS_POR_DIA: MAX_MONEDAS_POR_DIA
+        }
+    };
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', init);
+    } else {
+        init();
+    }
+})();
