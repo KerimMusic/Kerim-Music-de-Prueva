@@ -6289,3 +6289,26 @@ body[data-theme="light"] .fs-v2-change-mode-item:active {
 body[data-theme="light"] .fs-v2-change-mode-item svg {
     stroke: #111111;
 }
+/* ============================================================
+   MONEDAS 🪙 - Estilos del saldo en el menú lateral
+   ============================================================ */
+.submenu-monedas-item {
+    list-style: none;
+}
+
+.submenu-monedas-item .submenu-link {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: #ffd700;
+    font-weight: 600;
+    cursor: default;
+    pointer-events: none;
+}
+
+.submenu-monedas-item strong {
+    color: #ffffff;
+    font-size: 1.05em;
+    min-width: 20px;
+    text-align: right;
+}
