@@ -6562,174 +6562,166 @@ body[data-theme="light"] .fs-v2-change-mode-item svg {
     padding: 14px 0;
 }
 /* ============================================================
-   🆕 ANUNCIOS EN INICIO (formato cuadrado 1:1)
+   🆕 PUBLICIDAD EN INICIO Y COMUNIDAD — ESTILOS
    ============================================================ */
-.home-ads-carousel {
-    display: flex;
-    gap: 12px;
-    overflow-x: auto;
-    padding: 4px 2px 10px;
-    scroll-snap-type: x mandatory;
-    -webkit-overflow-scrolling: touch;
-}
-.home-ads-carousel::-webkit-scrollbar { display: none; }
 
-.home-ad-item {
+/* ---------- Anuncio en Inicio (cuadrado 1:1, integrado con canciones) ---------- */
+.ad-home-item {
+    position: relative;
     flex: 0 0 auto;
     width: 150px;
-    aspect-ratio: 1 / 1;
+    height: 150px;
     border-radius: 14px;
     overflow: hidden;
-    position: relative;
     background: #1a1a1a;
     cursor: pointer;
-    scroll-snap-align: start;
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
     transition: transform 0.18s ease, box-shadow 0.18s ease;
 }
-.home-ad-item:active {
-    transform: scale(0.96);
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
-}
-.home-ad-item img,
-.home-ad-item video {
+.ad-home-item:active { transform: scale(0.96); }
+.ad-home-item:hover  { box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5); }
+
+.ad-home-media {
+    position: absolute;
+    inset: 0;
     width: 100%;
     height: 100%;
     object-fit: cover;
     display: block;
-    pointer-events: none;
+    background: #000;
 }
-.home-ad-item::after {
-    content: 'PUBLICIDAD';
+
+.ad-home-badge {
     position: absolute;
-    top: 6px;
-    left: 6px;
-    font-size: 9px;
-    font-weight: 800;
-    letter-spacing: 0.5px;
-    padding: 2px 6px;
-    border-radius: 6px;
-    background: rgba(0, 0, 0, 0.65);
+    top: 8px;
+    left: 8px;
+    padding: 3px 8px;
+    background: rgba(0, 0, 0, 0.72);
     color: #ffffff;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.4px;
+    border-radius: 6px;
+    text-transform: uppercase;
     pointer-events: none;
     z-index: 2;
 }
 
-/* ============================================================
-   🆕 ANUNCIOS EN COMUNIDAD OMEGA (estilo publicación)
-   ============================================================ */
-.cm-ads-inline {
+/* ---------- Botón de bocina (compartido Inicio / Comunidad) ---------- */
+.ad-sound-btn {
+    position: absolute;
+    bottom: 8px;
+    right: 8px;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    border: none;
+    background: rgba(0, 0, 0, 0.72);
+    color: #ffffff;
     display: flex;
-    flex-direction: column;
-    gap: 14px;
-    margin-bottom: 6px;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    z-index: 3;
+    padding: 0;
+    transition: background 0.15s ease, transform 0.15s ease;
+    -webkit-tap-highlight-color: transparent;
 }
+.ad-sound-btn:active { transform: scale(0.9); }
+.ad-sound-btn svg { width: 16px; height: 16px; display: block; }
+.ad-sound-btn.sound-on { background: rgba(255, 179, 0, 0.95); color: #1a1a1a; }
 
-.cm-ad-card {
-    background: rgba(255, 255, 255, 0.04);
-    border: 1px solid rgba(255, 255, 255, 0.08);
+/* ---------- Anuncio en Comunidad (estilo publicación patrocinada) ---------- */
+.ad-community-post {
+    position: relative;
+    background: #16161a;
+    border: 1px solid rgba(255, 255, 255, 0.07);
     border-radius: 16px;
     overflow: hidden;
-    cursor: pointer;
-    transition: transform 0.18s ease, box-shadow 0.18s ease;
-}
-.cm-ad-card:active {
-    transform: scale(0.99);
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+    margin-bottom: 12px;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
 }
 
-.cm-ad-header {
+.ad-community-header {
     display: flex;
     align-items: center;
     gap: 10px;
     padding: 12px 14px;
 }
-.cm-ad-avatar {
-    width: 38px;
-    height: 38px;
+
+.ad-community-avatar {
+    width: 40px;
+    height: 40px;
     border-radius: 50%;
-    background: linear-gradient(135deg, #ff2a2a, #ff6b6b);
+    background: linear-gradient(135deg, #ffb300, #ff8f00);
     display: flex;
     align-items: center;
     justify-content: center;
-    color: #ffffff;
-    font-weight: 900;
-    font-size: 15px;
+    font-size: 18px;
     flex-shrink: 0;
 }
-.cm-ad-meta {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    flex: 1;
-}
-.cm-ad-name {
-    font-size: 13px;
+
+.ad-community-name {
+    font-size: 14px;
     font-weight: 800;
     color: #ffffff;
+    line-height: 1.2;
 }
-.cm-ad-tag {
+
+.ad-community-label {
     font-size: 11px;
-    color: #ffd54f;
-    font-weight: 600;
-}
-.cm-ad-label {
-    font-size: 9px;
-    font-weight: 800;
-    letter-spacing: 0.5px;
-    padding: 3px 7px;
-    border-radius: 6px;
-    background: rgba(255, 213, 79, 0.15);
-    color: #ffd54f;
-    border: 1px solid rgba(255, 213, 79, 0.3);
-    flex-shrink: 0;
+    color: rgba(255, 255, 255, 0.55);
+    margin-top: 2px;
 }
 
-.cm-ad-media {
-    width: 100%;
-    background: #000000;
+.ad-community-body {
     position: relative;
-}
-.cm-ad-media img,
-.cm-ad-media video {
     width: 100%;
-    display: block;
-    max-height: 420px;
-    object-fit: cover;
-    pointer-events: none;
-}
-.cm-ad-media video {
-    background: #000000;
+    aspect-ratio: 1 / 1;
+    background: #000;
+    overflow: hidden;
+    cursor: pointer;
 }
 
-.cm-ad-footer {
-    padding: 12px 14px 14px;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
+.ad-community-media {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
 }
-.cm-ad-title {
-    font-size: 15px;
-    font-weight: 800;
-    color: #ffffff;
-    margin: 0;
-}
-.cm-ad-desc {
+
+.ad-community-text {
+    padding: 12px 14px;
     font-size: 13px;
-    color: rgba(255, 255, 255, 0.7);
-    margin: 0;
-    line-height: 1.4;
+    color: rgba(255, 255, 255, 0.85);
+    line-height: 1.45;
 }
-.cm-ad-cta {
+
+.ad-community-cta {
+    display: inline-block;
     margin-top: 8px;
-    padding: 9px 16px;
-    border: none;
-    border-radius: 10px;
+    padding: 7px 14px;
     background: linear-gradient(135deg, #ffb300, #ff8f00);
     color: #1a1a1a;
+    font-size: 12px;
     font-weight: 800;
-    font-size: 13px;
+    border-radius: 999px;
+    text-decoration: none;
+    border: none;
     cursor: pointer;
-    align-self: flex-start;
 }
-.cm-ad-cta:active { transform: scale(0.96); }
+
+/* ---------- Sección de anuncios en Inicio ---------- */
+.ad-home-section {
+    margin: 8px 0 4px;
+}
+.ad-home-row {
+    display: flex;
+    gap: 12px;
+    overflow-x: auto;
+    padding: 6px 2px 10px;
+    scrollbar-width: none;
+}
+.ad-home-row::-webkit-scrollbar { display: none; }
