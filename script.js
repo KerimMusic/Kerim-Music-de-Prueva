@@ -16092,22 +16092,33 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 })();
 /* ============================================================
-   7. 🆕 ANUNCIOS EN INICIO Y COMUNIDAD OMEGA
-   Reutiliza la colección "anuncios" existente.
+   7. 🆕 PUBLICIDAD EN INICIO Y COMUNIDAD OMEGA
    ============================================================ */
 (function () {
     'use strict';
 
-    const MAX_HOME_ADS       = 8;   // Máx. anuncios visibles en Inicio
-    const MAX_COMMUNITY_ADS  = 5;   // Máx. anuncios inyectados en Comunidad
-    const REFRESH_MS         = 30000; // Recargar anuncios cada 30 s
+    /* -------- Configuración -------- */
+    const HOME_SLOTS         = 3;   // cuántos anuncios insertar en Inicio
+    const COMMUNITY_INTERVAL = 4;   // 1 anuncio cada N publicaciones
+    const REFRESH_INTERVAL   = 45000; // refrescar anuncios cada 45 s
+    const ADS_COLLECTION     = 'anuncios'; // colección ya existente
 
-    let homeAdsCache = [];
-    let communityAdsCache = [];
-    let homeCarousel = null;
-    let communityContainer = null;
+    /* -------- Estado -------- */
+    let adsCache        = [];
+    let adsLoaded       = false;
+    let adsLoading      = null;
+    let homeAdsIds      = [];   // anuncios ya insertados en Inicio
+    let communityAdsIds = [];   // anuncios ya insertados en Comunidad
+    let refreshTimer    = null;
 
     /* -------- Utilidades -------- */
+    function isAdsFree() {
+        if (typeof window.__coinsIsAdsFree === 'function') {
+            try { return window.__coinsIsAdsFree(); } catch (_) {}
+        }
+        return false;
+    }
+
     function shuffle(arr) {
         const a = arr.slice();
         for (let i = a.length - 1; i > 0; i--) {
@@ -16118,279 +16129,482 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function normalizeAd(doc) {
-        const d = doc.data() || {};
+        const d = doc.data ? doc.data() || {} : {};
+        const id = doc.id || d.id || '';
+        // Reutilizamos los mismos campos que ya usa el admin de anuncios
+        const video = d.video || d.videoUrl || '';
+        const imagen = d.imagen || d.imagenUrl || d.image || d.url || d.portada || '';
+        const enlace = d.enlace || d.link || d.urlDestino || d.destino || d.url || '';
+        const texto  = d.texto || d.descripcion || d.desc || d.titulo || d.title || '';
+        const titulo = d.titulo || d.title || d.nombre || 'Anuncio';
+        const activo = d.activo !== false;
         return {
-            id: doc.id,
-            titulo: d.titulo || d.title || d.nombre || 'Anuncio',
-            descripcion: d.descripcion || d.description || d.desc || '',
-            audio: d.audio || d.audioUrl || d.music || '',
-            imagen: d.imagen || d.imagenUrl || d.image || d.url || d.portada || '',
-            video: d.video || d.videoUrl || '',
-            enlace: d.enlace || d.link || d.url_destino || d.destino || d.cta || '',
-            cta: d.cta || d.ctaTexto || d.boton || 'Conocer más',
-            activo: d.activo !== false
+            id,
+            titulo,
+            texto,
+            imagen,
+            video,
+            enlace,
+            activo,
+            // Si tiene video, preferimos video; si no, imagen
+            media: video || imagen,
+            isVideo: !!video
         };
     }
 
-    function adTieneMedia(ad) {
-        return !!(ad.imagen || ad.video);
+    /* -------- Carga de anuncios (reutiliza la colección existente) -------- */
+    async function loadAds(force) {
+        if (!force && adsLoaded) return adsCache;
+        if (adsLoading) return adsLoading;
+
+        adsLoading = (async () => {
+            try {
+                const snap = await db.collection(ADS_COLLECTION).get();
+                adsCache = snap.docs
+                    .map(normalizeAd)
+                    .filter(ad => ad.activo && (ad.imagen || ad.video) && !ad.videoOnlyPlaceholder);
+                adsLoaded = true;
+                console.log('[ADS-UI] Anuncios cargados:', adsCache.length);
+            } catch (e) {
+                console.warn('[ADS-UI] Error cargando anuncios:', e);
+                adsCache = [];
+                adsLoaded = true;
+            }
+            return adsCache;
+        })();
+        const result = await adsLoading;
+        adsLoading = null;
+        return result;
     }
 
-    /* -------- Cargar anuncios desde Firestore -------- */
-    async function cargarAnuncios() {
-        try {
-            const snap = await db.collection('anuncios').get();
-            const todos = snap.docs.map(normalizeAd).filter(ad => ad.activo && adTieneMedia(ad));
-            // Mezclar para aleatoriedad
-            const mezclados = shuffle(todos);
-            homeAdsCache      = mezclados.slice(0, MAX_HOME_ADS);
-            communityAdsCache = shuffle(todos).slice(0, MAX_COMMUNITY_ADS);
-            renderHomeAds();
-            renderCommunityAds();
-        } catch (e) {
-            console.warn('[ADS-UI] Error cargando anuncios:', e);
-        }
+    /* -------- Reproducción de video sin audio + botón 🔊 -------- */
+    function createSoundButton(onToggle) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'ad-sound-btn';
+        btn.setAttribute('aria-label', 'Activar audio del anuncio');
+        btn.innerHTML = `
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor"/>
+                <path class="ad-sound-wave" d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+                <path class="ad-sound-wave" d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+            </svg>
+        `;
+        btn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (typeof onToggle === 'function') onToggle(btn);
+        });
+        return btn;
     }
 
-    /* -------- Crear elemento de anuncio (Inicio) -------- */
-    function createHomeAdElement(ad) {
-        const div = document.createElement('div');
-        div.className = 'home-ad-item';
-        div.dataset.adId = ad.id;
-
-        if (ad.video) {
-            const video = document.createElement('video');
-            video.src = ad.video;
-            video.muted = true;
-            video.loop = true;
-            video.autoplay = true;
-            video.playsInline = true;
-            video.setAttribute('playsinline', '');
-            video.setAttribute('webkit-playsinline', '');
-            video.preload = 'metadata';
-            video.muted = true;
-            // Reproducir cuando sea visible
-            video.addEventListener('loadeddata', () => {
-                const p = video.play();
-                if (p && p.catch) p.catch(() => {});
-            });
-            div.appendChild(video);
-        } else if (ad.imagen) {
-            const img = document.createElement('img');
-            img.src = ad.imagen;
-            img.alt = ad.titulo || 'Anuncio';
-            img.loading = 'lazy';
-            div.appendChild(img);
-        }
-
-        div.addEventListener('click', () => abrirAnuncio(ad));
-        return div;
-    }
-
-    /* -------- Renderizar anuncios en Inicio -------- */
-    function renderHomeAds() {
-        if (!homeCarousel) return;
-        homeCarousel.innerHTML = '';
-        if (!homeAdsCache.length) {
-            const sec = document.getElementById('sec-ads-home');
-            if (sec) sec.style.display = 'none';
-            return;
-        }
-        const sec = document.getElementById('sec-ads-home');
-        if (sec) sec.style.display = '';
-        homeAdsCache.forEach(ad => {
-            homeCarousel.appendChild(createHomeAdElement(ad));
+    function setSoundIcon(btn, on) {
+        if (!btn) return;
+        btn.classList.toggle('sound-on', !!on);
+        btn.setAttribute('aria-label', on ? 'Silenciar anuncio' : 'Activar audio del anuncio');
+        // Mostrar/ocultar las ondas
+        btn.querySelectorAll('.ad-sound-wave').forEach(w => {
+            w.style.opacity = on ? '1' : '0.25';
         });
     }
 
-    /* -------- Crear elemento de anuncio (Comunidad) -------- */
-    function createCommunityAdElement(ad) {
-        const card = document.createElement('div');
-        card.className = 'cm-ad-card';
-        card.dataset.adId = ad.id;
+    /* -------- Abrir enlace del anuncio -------- */
+    function openAdLink(ad) {
+        if (!ad || !ad.enlace) return;
+        try {
+            const url = String(ad.enlace).trim();
+            if (!url) return;
+            // Si es un enlace interno (empieza con # o /), navegar
+            if (url.startsWith('#') || url.startsWith('/')) {
+                window.location.href = url;
+            } else {
+                window.open(url, '_blank', 'noopener,noreferrer');
+            }
+        } catch (e) {
+            console.warn('[ADS-UI] No se pudo abrir enlace:', e);
+        }
+    }
 
-        // Header
+    /* ============================================================
+       A. ANUNCIOS EN INICIO
+       ============================================================ */
+    function buildHomeAdElement(ad) {
+        const wrap = document.createElement('div');
+        wrap.className = 'ad-home-item';
+        wrap.dataset.adId = ad.id;
+
+        // Media (imagen o video)
+        if (ad.isVideo) {
+            const vid = document.createElement('video');
+            vid.className = 'ad-home-media';
+            vid.src = ad.video;
+            vid.muted = true;
+            vid.autoplay = true;
+            vid.loop = true;
+            vid.playsInline = true;
+            vid.setAttribute('playsinline', '');
+            vid.setAttribute('webkit-playsinline', '');
+            vid.preload = 'metadata';
+            vid.addEventListener('error', () => {
+                // Si falla el video, mostrar imagen de respaldo si existe
+                if (ad.imagen) {
+                    const img = document.createElement('img');
+                    img.className = 'ad-home-media';
+                    img.src = ad.imagen;
+                    img.alt = ad.titulo || 'Anuncio';
+                    vid.replaceWith(img);
+                }
+            }, { once: true });
+            wrap.appendChild(vid);
+        } else if (ad.imagen) {
+            const img = document.createElement('img');
+            img.className = 'ad-home-media';
+            img.src = ad.imagen;
+            img.alt = ad.titulo || 'Anuncio';
+            img.loading = 'lazy';
+            wrap.appendChild(img);
+        }
+
+        // Badge "Publicidad"
+        const badge = document.createElement('span');
+        badge.className = 'ad-home-badge';
+        badge.textContent = 'Publicidad';
+        wrap.appendChild(badge);
+
+        // Botón de bocina
+        const soundBtn = createSoundButton((btn) => {
+            const media = wrap.querySelector('.ad-home-media');
+            if (!media || media.tagName !== 'VIDEO') return;
+            media.muted = !media.muted;
+            setSoundIcon(btn, !media.muted);
+            if (!media.muted) {
+                const p = media.play();
+                if (p && p.catch) p.catch(() => {});
+            }
+        });
+        setSoundIcon(soundBtn, false);
+        wrap.appendChild(soundBtn);
+
+        // Click en el anuncio (fuera de la bocina) → abrir enlace
+        wrap.addEventListener('click', (e) => {
+            if (e.target.closest('.ad-sound-btn')) return;
+            openAdLink(ad);
+        });
+
+        return wrap;
+    }
+
+    function injectHomeAds() {
+        if (isAdsFree()) return;
+        if (!adsCache.length) return;
+
+        // Evitar duplicados: si ya inyectamos, no volver a hacerlo
+        const existing = document.querySelectorAll('.ad-home-item');
+        if (existing.length > 0) return;
+
+        const homeView = document.getElementById('home-view');
+        if (!homeView) return;
+
+        // Elegir anuncios aleatorios (sin repetir en la misma carga)
+        const seleccion = shuffle(adsCache).slice(0, HOME_SLOTS);
+        if (!seleccion.length) return;
+
+        // Crear sección de anuncios
+        const section = document.createElement('section');
+        section.className = 'home-section ad-home-section';
+        section.id = 'sec-ads-home';
+
+        const title = document.createElement('h2');
+        title.className = 'home-section-title';
+        title.textContent = 'Publicidad';
+        section.appendChild(title);
+
+        const row = document.createElement('div');
+        row.className = 'ad-home-row';
+        seleccion.forEach(ad => {
+            row.appendChild(buildHomeAdElement(ad));
+            homeAdsIds.push(ad.id);
+        });
+        section.appendChild(row);
+
+        // Insertar después de la primera sección (artistas) para que se vea integrado
+        const firstSection = homeView.querySelector('.home-section');
+        if (firstSection && firstSection.parentNode) {
+            firstSection.parentNode.insertBefore(section, firstSection.nextSibling);
+        } else {
+            homeView.insertBefore(section, homeView.firstChild);
+        }
+        console.log('[ADS-UI] Anuncios insertados en Inicio:', seleccion.length);
+    }
+
+    /* ============================================================
+       B. ANUNCIOS EN COMUNIDAD OMEGA
+       ============================================================ */
+    function buildCommunityAdElement(ad) {
+        const post = document.createElement('div');
+        post.className = 'ad-community-post';
+        post.dataset.adId = ad.id;
+
+        // Header estilo Facebook
         const header = document.createElement('div');
-        header.className = 'cm-ad-header';
+        header.className = 'ad-community-header';
 
         const avatar = document.createElement('div');
-        avatar.className = 'cm-ad-avatar';
+        avatar.className = 'ad-community-avatar';
         avatar.textContent = '📢';
-
-        const meta = document.createElement('div');
-        meta.className = 'cm-ad-meta';
-        const name = document.createElement('span');
-        name.className = 'cm-ad-name';
-        name.textContent = ad.titulo || 'Anunciante';
-        const tag = document.createElement('span');
-        tag.className = 'cm-ad-tag';
-        tag.textContent = 'Publicidad';
-        meta.appendChild(name);
-        meta.appendChild(tag);
-
-        const label = document.createElement('span');
-        label.className = 'cm-ad-label';
-        label.textContent = 'PUBLICIDAD';
-
         header.appendChild(avatar);
-        header.appendChild(meta);
-        header.appendChild(label);
-        card.appendChild(header);
 
-        // Media
-        const media = document.createElement('div');
-        media.className = 'cm-ad-media';
-        if (ad.video) {
-            const video = document.createElement('video');
-            video.src = ad.video;
-            video.muted = true;
-            video.loop = true;
-            video.autoplay = true;
-            video.playsInline = true;
-            video.setAttribute('playsinline', '');
-            video.setAttribute('webkit-playsinline', '');
-            video.preload = 'metadata';
-            video.muted = true;
-            video.addEventListener('loadeddata', () => {
-                const p = video.play();
-                if (p && p.catch) p.catch(() => {});
-            });
-            media.appendChild(video);
+        const info = document.createElement('div');
+        const name = document.createElement('div');
+        name.className = 'ad-community-name';
+        name.textContent = ad.titulo || 'Anunciante';
+        const label = document.createElement('div');
+        label.className = 'ad-community-label';
+        label.textContent = 'Publicidad · Patrocinado';
+        info.appendChild(name);
+        info.appendChild(label);
+        header.appendChild(info);
+        post.appendChild(header);
+
+        // Cuerpo con media (cuadrado 1:1)
+        const body = document.createElement('div');
+        body.className = 'ad-community-body';
+
+        if (ad.isVideo) {
+            const vid = document.createElement('video');
+            vid.className = 'ad-community-media';
+            vid.src = ad.video;
+            vid.muted = true;
+            vid.autoplay = true;
+            vid.loop = true;
+            vid.playsInline = true;
+            vid.setAttribute('playsinline', '');
+            vid.setAttribute('webkit-playsinline', '');
+            vid.preload = 'metadata';
+            vid.addEventListener('error', () => {
+                if (ad.imagen) {
+                    const img = document.createElement('img');
+                    img.className = 'ad-community-media';
+                    img.src = ad.imagen;
+                    img.alt = ad.titulo || 'Anuncio';
+                    vid.replaceWith(img);
+                }
+            }, { once: true });
+            body.appendChild(vid);
         } else if (ad.imagen) {
             const img = document.createElement('img');
+            img.className = 'ad-community-media';
             img.src = ad.imagen;
             img.alt = ad.titulo || 'Anuncio';
             img.loading = 'lazy';
-            media.appendChild(img);
-        }
-        card.appendChild(media);
-
-        // Footer
-        const footer = document.createElement('div');
-        footer.className = 'cm-ad-footer';
-        const title = document.createElement('h3');
-        title.className = 'cm-ad-title';
-        title.textContent = ad.titulo || 'Anuncio';
-        footer.appendChild(title);
-
-        if (ad.descripcion) {
-            const desc = document.createElement('p');
-            desc.className = 'cm-ad-desc';
-            desc.textContent = ad.descripcion;
-            footer.appendChild(desc);
+            body.appendChild(img);
         }
 
-        const cta = document.createElement('button');
-        cta.type = 'button';
-        cta.className = 'cm-ad-cta';
-        cta.textContent = ad.cta || 'Conocer más';
-        cta.addEventListener('click', (e) => {
-            e.stopPropagation();
-            abrirAnuncio(ad);
-        });
-        footer.appendChild(cta);
-        card.appendChild(footer);
-
-        card.addEventListener('click', () => abrirAnuncio(ad));
-        return card;
-    }
-
-    /* -------- Renderizar anuncios en Comunidad -------- */
-    function renderCommunityAds() {
-        if (!communityContainer) return;
-        communityContainer.innerHTML = '';
-        if (!communityAdsCache.length) {
-            communityContainer.style.display = 'none';
-            return;
-        }
-        communityContainer.style.display = '';
-        communityAdsCache.forEach(ad => {
-            communityContainer.appendChild(createCommunityAdElement(ad));
-        });
-    }
-
-    /* -------- Abrir anuncio (enlace o modal) -------- */
-    function abrirAnuncio(ad) {
-        if (!ad) return;
-        const destino = ad.enlace;
-        if (destino) {
-            try {
-                window.open(destino, '_blank', 'noopener,noreferrer');
-            } catch (e) {
-                window.location.href = destino;
+        // Botón de bocina
+        const soundBtn = createSoundButton((btn) => {
+            const media = body.querySelector('.ad-community-media');
+            if (!media || media.tagName !== 'VIDEO') return;
+            media.muted = !media.muted;
+            setSoundIcon(btn, !media.muted);
+            if (!media.muted) {
+                const p = media.play();
+                if (p && p.catch) p.catch(() => {});
             }
+        });
+        setSoundIcon(soundBtn, false);
+        body.appendChild(soundBtn);
+
+        // Click en el cuerpo → abrir enlace
+        body.addEventListener('click', (e) => {
+            if (e.target.closest('.ad-sound-btn')) return;
+            openAdLink(ad);
+        });
+
+        post.appendChild(body);
+
+        // Texto + CTA
+        if (ad.texto || ad.enlace) {
+            const textWrap = document.createElement('div');
+            textWrap.className = 'ad-community-text';
+            if (ad.texto) {
+                const t = document.createElement('div');
+                t.textContent = ad.texto;
+                textWrap.appendChild(t);
+            }
+            if (ad.enlace) {
+                const cta = document.createElement('button');
+                cta.type = 'button';
+                cta.className = 'ad-community-cta';
+                cta.textContent = 'Conocer más';
+                cta.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    openAdLink(ad);
+                });
+                textWrap.appendChild(cta);
+            }
+            post.appendChild(textWrap);
+        }
+
+        return post;
+    }
+
+    function injectCommunityAds() {
+        if (isAdsFree()) return;
+        if (!adsCache.length) return;
+
+        const list = document.getElementById('cm-list');
+        if (!list) return;
+
+        // Evitar duplicados
+        if (list.querySelector('.ad-community-post')) return;
+
+        // Publicaciones reales (excluyendo anuncios)
+        const realPosts = Array.from(list.children).filter(
+            el => !el.classList.contains('ad-community-post')
+        );
+
+        // Si no hay publicaciones, insertar los anuncios al inicio
+        const seleccion = shuffle(adsCache);
+        if (!seleccion.length) return;
+
+        // Insertar 1 anuncio cada COMMUNITY_INTERVAL publicaciones
+        // y siempre al menos 1 al inicio si no hay publicaciones.
+        let adIndex = 0;
+        const fragments = [];
+
+        if (!realPosts.length) {
+            // Solo anuncios
+            seleccion.slice(0, 3).forEach(ad => {
+                fragments.push({ type: 'ad', el: buildCommunityAdElement(ad), ad });
+            });
+            fragments.forEach(f => {
+                list.appendChild(f.el);
+                communityAdsIds.push(f.ad.id);
+            });
             return;
         }
-        // Si no hay enlace, mostrar un mini modal con la info
-        mostrarInfoAnuncio(ad);
+
+        // Insertar anuncios entre publicaciones reales
+        const totalAds = Math.max(1, Math.ceil(realPosts.length / COMMUNITY_INTERVAL));
+        const adsToInsert = seleccion.slice(0, totalAds);
+
+        realPosts.forEach((post, idx) => {
+            // Insertar anuncio antes de cada bloque de COMMUNITY_INTERVAL
+            if (idx > 0 && idx % COMMUNITY_INTERVAL === 0 && adIndex < adsToInsert.length) {
+                const ad = adsToInsert[adIndex++];
+                const adEl = buildCommunityAdElement(ad);
+                post.parentNode.insertBefore(adEl, post);
+                communityAdsIds.push(ad.id);
+            }
+        });
+
+        // Si sobraron anuncios, insertarlos al final
+        while (adIndex < adsToInsert.length) {
+            const ad = adsToInsert[adIndex++];
+            list.appendChild(buildCommunityAdElement(ad));
+            communityAdsIds.push(ad.id);
+        }
+
+        console.log('[ADS-UI] Anuncios insertados en Comunidad:', communityAdsIds.length);
     }
 
-    function mostrarInfoAnuncio(ad) {
-        // Evitar duplicados
-        const existente = document.getElementById('ad-info-modal');
-        if (existente) existente.remove();
+    /* ============================================================
+       C. DETENER AUDIO AL SALIR DE LA VISTA
+       ============================================================ */
+    function silenceAllAdVideos() {
+        document.querySelectorAll('.ad-home-item video, .ad-community-post video')
+            .forEach(v => {
+                try { v.muted = true; } catch (_) {}
+            });
+        document.querySelectorAll('.ad-sound-btn.sound-on')
+            .forEach(btn => setSoundIcon(btn, false));
+    }
 
-        const modal = document.createElement('div');
-        modal.id = 'ad-info-modal';
-        modal.style.cssText = `
-            position:fixed;inset:0;z-index:400;display:flex;align-items:center;
-            justify-content:center;padding:16px;background:rgba(0,0,0,0.75);
-            backdrop-filter:blur(4px);
-        `;
-        modal.innerHTML = `
-            <div style="background:#16161a;border:1px solid rgba(255,255,255,0.1);
-                        border-radius:18px;max-width:400px;width:100%;
-                        color:#fff;padding:18px;position:relative;">
-                <button type="button" aria-label="Cerrar"
-                        style="position:absolute;top:10px;right:10px;width:32px;
-                               height:32px;border-radius:50%;border:none;
-                               background:rgba(255,255,255,0.1);color:#fff;
-                               font-size:20px;cursor:pointer;">×</button>
-                <div style="font-size:10px;font-weight:800;letter-spacing:0.5px;
-                            color:#ffd54f;margin-bottom:6px;">PUBLICIDAD</div>
-                <h3 style="margin:0 0 8px;font-size:18px;">${ad.titulo || 'Anuncio'}</h3>
-                <p style="margin:0;font-size:13px;color:rgba(255,255,255,0.7);line-height:1.5;">
-                    ${ad.descripcion || 'Anuncio de OmegaBeats'}
-                </p>
-            </div>
-        `;
-        document.body.appendChild(modal);
-        modal.addEventListener('click', (e) => {
-            if (e.target === modal || e.target.tagName === 'BUTTON') modal.remove();
+    function observeViews() {
+        // Silenciar videos cuando el usuario sale de Inicio o Comunidad
+        const views = ['home-view', 'comunidad-view'];
+        views.forEach(id => {
+            const el = document.getElementById(id);
+            if (!el || el.dataset.adObserved === '1') return;
+            el.dataset.adObserved = '1';
+
+            const observer = new MutationObserver(() => {
+                const visible = el.getAttribute('aria-hidden') !== 'true'
+                    && el.offsetParent !== null;
+                if (!visible) silenceAllAdVideos();
+            });
+            observer.observe(el, {
+                attributes: true,
+                attributeFilter: ['aria-hidden', 'class', 'style']
+            });
+        });
+
+        // Pausar videos cuando la pestaña no está visible
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) silenceAllAdVideos();
         });
     }
+
+    /* ============================================================
+       D. CICLO PRINCIPAL
+       ============================================================ */
+    async function refreshAds() {
+        if (isAdsFree()) return;
+        await loadAds(true);
+        // Re-inyectar si las vistas están vacías
+        if (!document.querySelector('.ad-home-item')) {
+            injectHomeAds();
+        }
+        if (!document.querySelector('.ad-community-post')) {
+            injectCommunityAds();
+        }
+    }
+
+    async function initAds() {
+        // Esperar a que el usuario esté autenticado
+        if (!firebase || !firebase.auth) { setTimeout(initAds, 400); return; }
+
+        firebase.auth().onAuthStateChanged(async (user) => {
+            if (!user) return;
+
+            await loadAds();
+
+            // Esperar a que el DOM de las vistas esté listo
+            let tries = 0;
+            const tryInject = setInterval(() => {
+                tries++;
+                const homeReady = document.getElementById('home-view');
+                const communityReady = document.getElementById('cm-list');
+                if (homeReady) injectHomeAds();
+                if (communityReady) injectCommunityAds();
+                if ((homeReady && communityReady) || tries > 40) {
+                    clearInterval(tryInject);
+                }
+            }, 500);
+
+            observeViews();
+
+            // Refrescar periódicamente (cambia los anuncios aleatoriamente)
+            if (refreshTimer) clearInterval(refreshTimer);
+            refreshTimer = setInterval(refreshAds, REFRESH_INTERVAL);
+        });
+    }
+
+    /* -------- Re-inyectar cuando el usuario navega a Comunidad -------- */
+    document.addEventListener('click', (e) => {
+        const target = e.target.closest('#bn-comunidad, [data-open-comunidad]');
+        if (target) {
+            setTimeout(() => {
+                if (adsCache.length) injectCommunityAds();
+            }, 400);
+        }
+    });
 
     /* -------- Init -------- */
-    function init() {
-        homeCarousel = document.getElementById('home-ads-carousel');
-        communityContainer = document.getElementById('cm-ads-inline');
-
-        // Si no existen los contenedores, no hacer nada
-        if (!homeCarousel && !communityContainer) {
-            setTimeout(init, 500);
-            return;
-        }
-
-        // Esperar a que el usuario esté autenticado
-        if (firebase && firebase.auth) {
-            firebase.auth().onAuthStateChanged((user) => {
-                if (user) {
-                    cargarAnuncios();
-                }
-            });
-        }
-
-        // Refresco periódico (para que rote la aleatoriedad)
-        setInterval(() => {
-            if (firebase.auth().currentUser) {
-                cargarAnuncios();
-            }
-        }, REFRESH_MS);
-    }
-
     if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', init);
+        document.addEventListener('DOMContentLoaded', initAds);
     } else {
-        init();
+        initAds();
     }
 })();
