@@ -111,14 +111,6 @@
                     <div class="home-carousel" id="carousel-shared"></div>
                 </section>
 
-                <!-- ============================================================
-                     🆕 ANUNCIOS EN INICIO (se insertan dinámicamente)
-                     ============================================================ -->
-                <section class="home-section" id="sec-ads-home">
-                    <h2 class="home-section-title">📢 Publicidad</h2>
-                    <div class="home-ads-carousel" id="home-ads-carousel"></div>
-                </section>
-
                 <div class="home-all-header">
                     <h2 class="home-section-title home-section-title--all">Todas las canciones</h2>
                     <button class="show-all-btn" id="show-all-btn" type="button">
@@ -425,12 +417,6 @@
             </div>
 
             <div class="cm-scroll" id="cm-scroll">
-
-                <!-- ============================================================
-                     🆕 ANUNCIOS EN COMUNIDAD (se inyectan como publicaciones)
-                     ============================================================ -->
-                <div class="cm-ads-inline" id="cm-ads-inline" style="display:none;"></div>
-
                 <div class="cm-list" id="cm-list"></div>
                 <div class="cm-empty" id="cm-empty" style="display:none;">
                     <div class="cm-empty-title">Aún no hay publicaciones</div>
@@ -676,7 +662,7 @@
         </div>
     </div>
 </div>
-
+        
         <!-- ==================== BOTTOM NAVIGATION BAR ==================== -->
         <nav class="bottom-nav" id="bottom-nav">
             <button class="bn-item" id="bn-mensajes" type="button">
@@ -947,7 +933,17 @@
 
 <!-- Toast de moneda ganada -->
 <div class="coins-toast" id="coins-toast" role="status" aria-live="polite"></div>
+    
 
 <script src="script.js"></script>
+    <!-- ============================================================
+     🆕 PUBLICIDAD — CONTENEDORES
+     ============================================================ -->
+
+<!-- Contenedor de anuncios en Inicio (se inyecta dentro de #home-view) -->
+<!-- Se crea dinámicamente por JS, no requiere HTML fijo -->
+
+<!-- Contenedor de anuncios en Comunidad (se inyecta dentro de #cm-list) -->
+<!-- Se crea dinámicamente por JS, no requiere HTML fijo -->
 </body>
 </html>
