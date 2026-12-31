@@ -16091,3 +16091,306 @@ document.addEventListener('DOMContentLoaded', () => {
         init();
     }
 })();
+/* ============================================================
+   7. 🆕 ANUNCIOS EN INICIO Y COMUNIDAD OMEGA
+   Reutiliza la colección "anuncios" existente.
+   ============================================================ */
+(function () {
+    'use strict';
+
+    const MAX_HOME_ADS       = 8;   // Máx. anuncios visibles en Inicio
+    const MAX_COMMUNITY_ADS  = 5;   // Máx. anuncios inyectados en Comunidad
+    const REFRESH_MS         = 30000; // Recargar anuncios cada 30 s
+
+    let homeAdsCache = [];
+    let communityAdsCache = [];
+    let homeCarousel = null;
+    let communityContainer = null;
+
+    /* -------- Utilidades -------- */
+    function shuffle(arr) {
+        const a = arr.slice();
+        for (let i = a.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [a[i], a[j]] = [a[j], a[i]];
+        }
+        return a;
+    }
+
+    function normalizeAd(doc) {
+        const d = doc.data() || {};
+        return {
+            id: doc.id,
+            titulo: d.titulo || d.title || d.nombre || 'Anuncio',
+            descripcion: d.descripcion || d.description || d.desc || '',
+            audio: d.audio || d.audioUrl || d.music || '',
+            imagen: d.imagen || d.imagenUrl || d.image || d.url || d.portada || '',
+            video: d.video || d.videoUrl || '',
+            enlace: d.enlace || d.link || d.url_destino || d.destino || d.cta || '',
+            cta: d.cta || d.ctaTexto || d.boton || 'Conocer más',
+            activo: d.activo !== false
+        };
+    }
+
+    function adTieneMedia(ad) {
+        return !!(ad.imagen || ad.video);
+    }
+
+    /* -------- Cargar anuncios desde Firestore -------- */
+    async function cargarAnuncios() {
+        try {
+            const snap = await db.collection('anuncios').get();
+            const todos = snap.docs.map(normalizeAd).filter(ad => ad.activo && adTieneMedia(ad));
+            // Mezclar para aleatoriedad
+            const mezclados = shuffle(todos);
+            homeAdsCache      = mezclados.slice(0, MAX_HOME_ADS);
+            communityAdsCache = shuffle(todos).slice(0, MAX_COMMUNITY_ADS);
+            renderHomeAds();
+            renderCommunityAds();
+        } catch (e) {
+            console.warn('[ADS-UI] Error cargando anuncios:', e);
+        }
+    }
+
+    /* -------- Crear elemento de anuncio (Inicio) -------- */
+    function createHomeAdElement(ad) {
+        const div = document.createElement('div');
+        div.className = 'home-ad-item';
+        div.dataset.adId = ad.id;
+
+        if (ad.video) {
+            const video = document.createElement('video');
+            video.src = ad.video;
+            video.muted = true;
+            video.loop = true;
+            video.autoplay = true;
+            video.playsInline = true;
+            video.setAttribute('playsinline', '');
+            video.setAttribute('webkit-playsinline', '');
+            video.preload = 'metadata';
+            video.muted = true;
+            // Reproducir cuando sea visible
+            video.addEventListener('loadeddata', () => {
+                const p = video.play();
+                if (p && p.catch) p.catch(() => {});
+            });
+            div.appendChild(video);
+        } else if (ad.imagen) {
+            const img = document.createElement('img');
+            img.src = ad.imagen;
+            img.alt = ad.titulo || 'Anuncio';
+            img.loading = 'lazy';
+            div.appendChild(img);
+        }
+
+        div.addEventListener('click', () => abrirAnuncio(ad));
+        return div;
+    }
+
+    /* -------- Renderizar anuncios en Inicio -------- */
+    function renderHomeAds() {
+        if (!homeCarousel) return;
+        homeCarousel.innerHTML = '';
+        if (!homeAdsCache.length) {
+            const sec = document.getElementById('sec-ads-home');
+            if (sec) sec.style.display = 'none';
+            return;
+        }
+        const sec = document.getElementById('sec-ads-home');
+        if (sec) sec.style.display = '';
+        homeAdsCache.forEach(ad => {
+            homeCarousel.appendChild(createHomeAdElement(ad));
+        });
+    }
+
+    /* -------- Crear elemento de anuncio (Comunidad) -------- */
+    function createCommunityAdElement(ad) {
+        const card = document.createElement('div');
+        card.className = 'cm-ad-card';
+        card.dataset.adId = ad.id;
+
+        // Header
+        const header = document.createElement('div');
+        header.className = 'cm-ad-header';
+
+        const avatar = document.createElement('div');
+        avatar.className = 'cm-ad-avatar';
+        avatar.textContent = '📢';
+
+        const meta = document.createElement('div');
+        meta.className = 'cm-ad-meta';
+        const name = document.createElement('span');
+        name.className = 'cm-ad-name';
+        name.textContent = ad.titulo || 'Anunciante';
+        const tag = document.createElement('span');
+        tag.className = 'cm-ad-tag';
+        tag.textContent = 'Publicidad';
+        meta.appendChild(name);
+        meta.appendChild(tag);
+
+        const label = document.createElement('span');
+        label.className = 'cm-ad-label';
+        label.textContent = 'PUBLICIDAD';
+
+        header.appendChild(avatar);
+        header.appendChild(meta);
+        header.appendChild(label);
+        card.appendChild(header);
+
+        // Media
+        const media = document.createElement('div');
+        media.className = 'cm-ad-media';
+        if (ad.video) {
+            const video = document.createElement('video');
+            video.src = ad.video;
+            video.muted = true;
+            video.loop = true;
+            video.autoplay = true;
+            video.playsInline = true;
+            video.setAttribute('playsinline', '');
+            video.setAttribute('webkit-playsinline', '');
+            video.preload = 'metadata';
+            video.muted = true;
+            video.addEventListener('loadeddata', () => {
+                const p = video.play();
+                if (p && p.catch) p.catch(() => {});
+            });
+            media.appendChild(video);
+        } else if (ad.imagen) {
+            const img = document.createElement('img');
+            img.src = ad.imagen;
+            img.alt = ad.titulo || 'Anuncio';
+            img.loading = 'lazy';
+            media.appendChild(img);
+        }
+        card.appendChild(media);
+
+        // Footer
+        const footer = document.createElement('div');
+        footer.className = 'cm-ad-footer';
+        const title = document.createElement('h3');
+        title.className = 'cm-ad-title';
+        title.textContent = ad.titulo || 'Anuncio';
+        footer.appendChild(title);
+
+        if (ad.descripcion) {
+            const desc = document.createElement('p');
+            desc.className = 'cm-ad-desc';
+            desc.textContent = ad.descripcion;
+            footer.appendChild(desc);
+        }
+
+        const cta = document.createElement('button');
+        cta.type = 'button';
+        cta.className = 'cm-ad-cta';
+        cta.textContent = ad.cta || 'Conocer más';
+        cta.addEventListener('click', (e) => {
+            e.stopPropagation();
+            abrirAnuncio(ad);
+        });
+        footer.appendChild(cta);
+        card.appendChild(footer);
+
+        card.addEventListener('click', () => abrirAnuncio(ad));
+        return card;
+    }
+
+    /* -------- Renderizar anuncios en Comunidad -------- */
+    function renderCommunityAds() {
+        if (!communityContainer) return;
+        communityContainer.innerHTML = '';
+        if (!communityAdsCache.length) {
+            communityContainer.style.display = 'none';
+            return;
+        }
+        communityContainer.style.display = '';
+        communityAdsCache.forEach(ad => {
+            communityContainer.appendChild(createCommunityAdElement(ad));
+        });
+    }
+
+    /* -------- Abrir anuncio (enlace o modal) -------- */
+    function abrirAnuncio(ad) {
+        if (!ad) return;
+        const destino = ad.enlace;
+        if (destino) {
+            try {
+                window.open(destino, '_blank', 'noopener,noreferrer');
+            } catch (e) {
+                window.location.href = destino;
+            }
+            return;
+        }
+        // Si no hay enlace, mostrar un mini modal con la info
+        mostrarInfoAnuncio(ad);
+    }
+
+    function mostrarInfoAnuncio(ad) {
+        // Evitar duplicados
+        const existente = document.getElementById('ad-info-modal');
+        if (existente) existente.remove();
+
+        const modal = document.createElement('div');
+        modal.id = 'ad-info-modal';
+        modal.style.cssText = `
+            position:fixed;inset:0;z-index:400;display:flex;align-items:center;
+            justify-content:center;padding:16px;background:rgba(0,0,0,0.75);
+            backdrop-filter:blur(4px);
+        `;
+        modal.innerHTML = `
+            <div style="background:#16161a;border:1px solid rgba(255,255,255,0.1);
+                        border-radius:18px;max-width:400px;width:100%;
+                        color:#fff;padding:18px;position:relative;">
+                <button type="button" aria-label="Cerrar"
+                        style="position:absolute;top:10px;right:10px;width:32px;
+                               height:32px;border-radius:50%;border:none;
+                               background:rgba(255,255,255,0.1);color:#fff;
+                               font-size:20px;cursor:pointer;">×</button>
+                <div style="font-size:10px;font-weight:800;letter-spacing:0.5px;
+                            color:#ffd54f;margin-bottom:6px;">PUBLICIDAD</div>
+                <h3 style="margin:0 0 8px;font-size:18px;">${ad.titulo || 'Anuncio'}</h3>
+                <p style="margin:0;font-size:13px;color:rgba(255,255,255,0.7);line-height:1.5;">
+                    ${ad.descripcion || 'Anuncio de OmegaBeats'}
+                </p>
+            </div>
+        `;
+        document.body.appendChild(modal);
+        modal.addEventListener('click', (e) => {
+            if (e.target === modal || e.target.tagName === 'BUTTON') modal.remove();
+        });
+    }
+
+    /* -------- Init -------- */
+    function init() {
+        homeCarousel = document.getElementById('home-ads-carousel');
+        communityContainer = document.getElementById('cm-ads-inline');
+
+        // Si no existen los contenedores, no hacer nada
+        if (!homeCarousel && !communityContainer) {
+            setTimeout(init, 500);
+            return;
+        }
+
+        // Esperar a que el usuario esté autenticado
+        if (firebase && firebase.auth) {
+            firebase.auth().onAuthStateChanged((user) => {
+                if (user) {
+                    cargarAnuncios();
+                }
+            });
+        }
+
+        // Refresco periódico (para que rote la aleatoriedad)
+        setInterval(() => {
+            if (firebase.auth().currentUser) {
+                cargarAnuncios();
+            }
+        }, REFRESH_MS);
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', init);
+    } else {
+        init();
+    }
+})();
